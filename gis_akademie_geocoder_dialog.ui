@@ -147,51 +147,74 @@
          <property name="title"><string>3 · Ausgabe</string></property>
          <layout class="QGridLayout" name="layout_output">
           <property name="verticalSpacing"><number>6</number></property>
-          <item row="0" column="0"><widget class="QLabel"><property name="text"><string>GeoPackage</string></property></widget></item>
-          <item row="0" column="1">
+          <item row="0" column="0"><widget class="QLabel"><property name="text"><string>Ziel</string></property></widget></item>
+          <item row="0" column="1" colspan="2">
+           <widget class="QComboBox" name="cb_target">
+            <property name="toolTip"><string>Wohin das Ergebnis geschrieben wird: in eine GeoPackage-Datei oder als Tabelle in eine PostgreSQL/PostGIS-Datenbank.</string></property>
+            <item><property name="text"><string>GeoPackage (Datei)</string></property></item>
+            <item><property name="text"><string>PostgreSQL / PostGIS (Datenbank)</string></property></item>
+           </widget>
+          </item>
+          <item row="1" column="0"><widget class="QLabel" name="lbl_gpkg"><property name="text"><string>GeoPackage</string></property></widget></item>
+          <item row="1" column="1">
            <widget class="QLineEdit" name="le_gpkg">
             <property name="placeholderText"><string>Pfad zur .gpkg-Datei (neu oder vorhanden) …</string></property>
            </widget>
           </item>
-          <item row="0" column="2">
+          <item row="1" column="2">
            <widget class="QPushButton" name="btn_gpkg">
             <property name="text"><string>Durchsuchen …</string></property>
             <property name="maximumWidth"><number>110</number></property>
            </widget>
           </item>
-          <item row="1" column="0"><widget class="QLabel"><property name="text"><string>Layer-Name</string></property></widget></item>
-          <item row="1" column="1" colspan="2">
+          <item row="2" column="0"><widget class="QLabel" name="lbl_pg_conn"><property name="text"><string>Verbindung</string></property></widget></item>
+          <item row="2" column="1">
+           <widget class="QComboBox" name="cb_pg_conn">
+            <property name="toolTip"><string>In QGIS eingerichtete PostgreSQL-Verbindungen (Browser → PostgreSQL → Neue Verbindung). Zugangsdaten verwaltet QGIS, das Plugin speichert keine.</string></property>
+           </widget>
+          </item>
+          <item row="2" column="2">
+           <widget class="QPushButton" name="btn_pg_refresh">
+            <property name="text"><string>Aktualisieren</string></property>
+            <property name="toolTip"><string>Verbindungen und Schemas neu einlesen.</string></property>
+            <property name="maximumWidth"><number>110</number></property>
+           </widget>
+          </item>
+          <item row="3" column="0"><widget class="QLabel" name="lbl_pg_schema"><property name="text"><string>Schema</string></property></widget></item>
+          <item row="3" column="1" colspan="2"><widget class="QComboBox" name="cb_pg_schema"/></item>
+          <item row="4" column="0"><widget class="QLabel" name="lbl_layer_name"><property name="text"><string>Layer-Name</string></property></widget></item>
+          <item row="4" column="1" colspan="2">
            <widget class="QLineEdit" name="le_layer_name">
             <property name="placeholderText"><string>z. B. geocodierte_adressen</string></property>
            </widget>
           </item>
-          <item row="2" column="0" colspan="3">
-           <widget class="QLabel">
+          <item row="5" column="0" colspan="3">
+           <widget class="QLabel" name="lbl_output_hint">
             <property name="text"><string>Existiert die Datei bereits, wird der Layer hinzugefügt (bestehende Layer bleiben erhalten).</string></property>
             <property name="wordWrap"><bool>true</bool></property>
             <property name="styleSheet"><string>color: gray; font-size: 10px;</string></property>
            </widget>
           </item>
-          <item row="3" column="0" colspan="3">
+          <item row="6" column="0" colspan="3">
            <widget class="QCheckBox" name="cb_load">
             <property name="text"><string>Layer nach Geocodierung in QGIS laden</string></property>
             <property name="checked"><bool>true</bool></property>
            </widget>
           </item>
-          <item row="4" column="0" colspan="3">
+          <item row="7" column="0" colspan="3">
            <widget class="QCheckBox" name="cb_split_unfound">
             <property name="text"><string>Nicht gefundene Adressen aussortieren und als CSV ablegen</string></property>
-            <property name="toolTip"><string>Wenn aktiviert, enthält der Ergebnis-Layer nur erfolgreich geocodierte Adressen (keine Zeilen mit leerer Geometrie). Die nicht gefundenen Adressen werden automatisch als CSV im selben Verzeichnis wie das GeoPackage abgelegt — Dateiname: &lt;Layer-Name&gt;_nicht_gefunden.csv.</string></property>
+            <property name="toolTip"><string>Wenn aktiviert, enthält der Ergebnis-Layer nur erfolgreich geocodierte Adressen (keine Zeilen mit leerer Geometrie). Die nicht gefundenen Adressen werden automatisch als CSV im selben Verzeichnis wie das GeoPackage abgelegt (beim Ziel PostgreSQL neben der Eingabedatei) — Dateiname: &lt;Layer-Name&gt;_nicht_gefunden.csv.</string></property>
             <property name="checked"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="5" column="0" colspan="3">
+          <item row="8" column="0" colspan="3">
            <widget class="QCheckBox" name="cb_offset">
             <property name="text"><string>Punkte mit identischen Koordinaten um 1 m versetzen</string></property>
             <property name="checked"><bool>false</bool></property>
            </widget>
           </item>
-          <item row="6" column="0" colspan="3">
+          <item row="9" column="0" colspan="3">
            <widget class="QCheckBox" name="cb_local_only">
             <property name="text"><string>DSGVO-konformes Geocodieren (nur lokale Quellen, keine Online-Abfrage)</string></property>
             <property name="toolTip"><string>Wenn aktiviert, werden ausschließlich die lokale Geocodierungsdatenbank genutzt. Es wird KEINE Online-Abfrage (Nominatim/OpenStreetMap) durchgeführt — keine Adresse verlässt den Rechner. Adressen ohne lokalen Treffer bleiben „nicht gefunden".</string></property>

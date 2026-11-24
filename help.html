@@ -80,7 +80,7 @@
 
 <div class="content">
 
-  <h1>GIS-Akademie Geocoder <span>Dokumentation v1.0.5</span></h1>
+  <h1>GIS-Akademie Geocoder <span>Dokumentation v1.1</span></h1>
 
   <!-- ══ ÜBERBLICK ══ -->
   <div class="section" id="ueberblick">
@@ -287,13 +287,35 @@
   <!-- ══ AUSGABE ══ -->
   <div class="section" id="ausgabe">
     <h2>Geocodierung: Ausgabe</h2>
-    <p>Im Rahmen <em>3 · Ausgabe</em> geben Sie an, wohin das Ergebnis geschrieben wird.</p>
+    <p>Im Rahmen <em>3 · Ausgabe</em> geben Sie an, wohin das Ergebnis geschrieben wird. Unter
+    <em>Ziel</em> wählen Sie zwischen einer GeoPackage-Datei und einer PostgreSQL/PostGIS-Datenbank.</p>
     <ul>
       <li><strong>GeoPackage:</strong> Pfad zur <code>.gpkg</code>-Zieldatei. Existiert die Datei bereits,
         wird der neue Layer hinzugefügt — bestehende Layer bleiben erhalten.</li>
       <li><strong>Layer-Name:</strong> nur Buchstaben, Ziffern und <code>_</code>, keine Leerzeichen.
         Er wird aus dem Namen der Eingabedatei vorgeschlagen; ein roter Rahmen zeigt einen ungültigen
         Namen an.</li>
+    </ul>
+    <h3>Ziel PostgreSQL / PostGIS</h3>
+    <p>Das Ergebnis wird als Tabelle in eine PostgreSQL-Datenbank mit der Erweiterung PostGIS geschrieben.</p>
+    <ul>
+      <li><strong>Verbindung:</strong> Zur Auswahl stehen die in QGIS eingerichteten PostgreSQL-Verbindungen
+        (QGIS-Browser → <em>PostgreSQL</em> → <em>Neue Verbindung</em>). Die Zugangsdaten verwaltet QGIS;
+        das Plugin speichert keine Benutzernamen oder Passwörter. <em>Aktualisieren</em> liest
+        Verbindungen und Schemas neu ein.</li>
+      <li><strong>Schema:</strong> Schema der Datenbank, in dem die Tabelle angelegt wird (Vorgabe
+        <code>public</code>). Der Datenbankbenutzer braucht dort das Recht, Tabellen anzulegen.</li>
+      <li><strong>Tabelle:</strong> Der Name wird klein geschrieben und darf höchstens 63 Zeichen haben.
+        Die Tabelle erhält die Geometriespalte <code>geom</code> (Punkte, EPSG:4326), einen
+        fortlaufenden Primärschlüssel <code>fid</code> und dieselben Felder wie der GeoPackage-Layer.</li>
+      <li><strong>Vorhandene Tabelle:</strong> Gibt es die Tabelle schon, fragt das Plugin vor dem Start,
+        ob sie ersetzt werden soll. Ohne Zustimmung wird nichts gestartet. Ein abgebrochener Lauf
+        schreibt nie in die vorhandene Tabelle, sondern in eine neue mit dem Zusatz <code>_teil</code>.</li>
+      <li><strong>Datenbank nicht erreichbar:</strong> Die Verbindung wird vor dem Start geprüft. Scheitert
+        das Schreiben am Ende trotzdem (Verbindung abgebrochen, fehlende Rechte), sichert das Plugin das
+        Ergebnis als GeoPackage neben der Eingabedatei, damit die Geocodierung nicht verloren geht.</li>
+      <li><strong>Nicht gefundene Adressen:</strong> Die CSV-Datei der Option „aussortieren“ liegt bei
+        diesem Ziel neben der Eingabedatei.</li>
     </ul>
   </div>
 
@@ -940,6 +962,7 @@
     <!-- TABELLE:aenderungen -->
     <table>
       <tr><th>Version</th><th>Änderungen</th></tr>
+      <tr><td>1.1</td><td>Neues Ausgabeziel PostgreSQL/PostGIS: Das Ergebnis kann statt in ein GeoPackage als Tabelle in eine Datenbank geschrieben werden, über die in QGIS eingerichteten Verbindungen (das Plugin speichert keine Zugangsdaten). Eine vorhandene Tabelle wird nur nach Rückfrage ersetzt; scheitert das Schreiben, wird das Ergebnis als GeoPackage neben der Eingabedatei gesichert.</td></tr>
       <tr><td>1.0.5</td><td>Nominatim: Den Fehler 629, mit dem der Dienst bei zu vielen Anfragen von einem Anschluss sperrt (z. B. mehrere Rechner in einer Schulung), behandelt das Plugin jetzt wie 429: Es wartet und versucht es erneut, statt alle folgenden Adressen mit „Fehler 629“ abzubrechen. Hält die Sperre an, bekommen die folgenden Adressen nur noch je einen Versuch, damit der Lauf nicht pro Zeile eine Minute wartet.</td></tr>
       <tr><td>1.0.4</td><td>Drag &amp; Drop: Eingabedatei, Ausgabe-GeoPackage und Datenbankdatei lassen sich aus dem Datei-Explorer oder dem QGIS-Browser in den jeweiligen Rahmen ziehen, statt sie über „Durchsuchen …“ zu wählen. Dateien mit unpassender Endung werden nicht angenommen.</td></tr>
       <tr><td>1.0.3</td><td>Bremen: Der Import übernahm bei Adressen ohne Hausnummernzusatz den Text „NULL“ als Zusatz; die Hausnummer wurde dadurch als „72NULL“ angezeigt und bei der Suche schlechter bewertet. Der Import verwirft den Text jetzt, und die Suche behandelt ihn in bereits aufgebauten Datenbanken wie leer – ein erneuter Import ist nicht nötig.</td></tr>

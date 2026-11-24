@@ -6,7 +6,7 @@ import csv
 import math
 
 from qgis.PyQt import uic
-from qgis.PyQt.QtWidgets import (QDialog, QFileDialog, QMessageBox, QInputDialog,
+from qgis.PyQt.QtWidgets import (QApplication, QDialog, QFileDialog, QMessageBox, QInputDialog,
                                  QGroupBox, QLabel, QPushButton, QCheckBox, QToolButton,
                                  QVBoxLayout, QHBoxLayout,
                                  QTableWidget, QTableWidgetItem, QHeaderView,
@@ -19,7 +19,8 @@ from qgis.core import (
     QgsFields, QgsField, QgsFeature, QgsGeometry,
     QgsPointXY, QgsSettings,
     QgsCoordinateReferenceSystem, QgsCoordinateTransform,
-    QgsMessageLog, QgsMimeDataUtils, Qgis
+    QgsMessageLog, QgsMimeDataUtils, Qgis,
+    QgsProviderRegistry, QgsDataSourceUri, QgsVectorLayerExporter
 )
 
 # Technical details (URLs, file names, tracebacks) go to the QGIS message
@@ -218,6 +219,8 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
 
         self._connect_signals()
         self._install_drop_targets()
+        self._pg_overwrite_ok = None
+        self._on_target_changed()
         self._last_db_stats = None
         self._build_admin_page()
         # Fill the DB path field with the current path
@@ -294,6 +297,9 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
         self.btn_help_admin.clicked.connect(self._show_help)
         self.le_csv.textChanged.connect(self._validate_input_path)
         self.le_layer_name.textChanged.connect(self._validate_layer_name)
+        self.cb_target.currentIndexChanged.connect(lambda *_: self._on_target_changed())
+        self.cb_pg_conn.activated.connect(lambda *_: self._fill_pg_schemas())
+        self.btn_pg_refresh.clicked.connect(lambda *_: self._fill_pg_connections())
         # Tab „Datenbank & Quellen“
         self.btn_db_browse.clicked.connect(self._browse_db_path)
         self.btn_db_save.clicked.connect(self._save_db_path)
@@ -310,13 +316,17 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
         for widgets, exts, button, apply in (
                 ((self.grp_input, self.le_csv), _drop.INPUT_EXTS, self.btn_csv, self._drop_input),
                 ((self.grp_output, self.le_gpkg, self.le_layer_name), _drop.GPKG_EXTS, self.btn_gpkg,
-                 self.le_gpkg.setText),
+                 self._drop_gpkg),
                 ((self.grp_db_path, self.le_db_path), _drop.DB_EXTS, self.btn_db_browse,
                  self.le_db_path.setText)):
             for w in widgets:
                 w.setAcceptDrops(True)
                 w.installEventFilter(self)
                 self._drop_targets[w] = (exts, button, apply)
+
+    def _drop_gpkg(self, path):
+        self.cb_target.setCurrentIndex(0)     # a dropped GeoPackage selects that target
+        self.le_gpkg.setText(path)
 
     def _drop_input(self, path):
         if path == self.le_csv.text().strip():
@@ -519,8 +529,9 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
         if not _re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', text):
             errors.append('Nur Buchstaben, Ziffern und _ erlaubt.')
             errors.append('Keine Leerzeichen. Muss mit Buchstabe oder _ beginnen.')
-        if len(text) > 64:
-            errors.append('Maximal 64 Zeichen.')
+        limit = 63 if self._pg_target() is not None else 64    # PostgreSQL identifiers: 63 bytes
+        if len(text) > limit:
+            errors.append(f'Maximal {limit} Zeichen.')
         RESERVED = {'select','from','where','table','index','create','drop',
                     'insert','update','delete','view','trigger','geometry'}
         if text.lower() in RESERVED:
@@ -924,12 +935,39 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
             return
         gpkg_path  = self.le_gpkg.text().strip()
         layer_name = self.le_layer_name.text().strip()
-        if not gpkg_path:
+        pg         = self._pg_target()
+        if pg is None and not gpkg_path:
             QMessageBox.warning(self, 'Eingabe fehlt', 'Bitte GeoPackage-Pfad angeben.')
+            return
+        if pg is not None and not (pg[0] and pg[1]):
+            QMessageBox.warning(self, 'Eingabe fehlt',
+                                'Bitte eine PostgreSQL-Verbindung und ein Schema wählen.')
             return
         if not layer_name:
             QMessageBox.warning(self, 'Eingabe fehlt', 'Bitte Layer-Namen angeben.')
             return
+        self._pg_overwrite_ok = None
+        if pg is not None:
+            # Check the connection BEFORE geocoding, and never replace a table
+            # in a database without asking.
+            table = layer_name.lower()
+            try:
+                exists = self._pg_table_exists(pg[0], pg[1], table)
+            except Exception as e:
+                self._tech_log(f'PostgreSQL {pg[0]}: {e}')
+                QMessageBox.critical(self, 'Datenbank nicht erreichbar',
+                                     f'Die Verbindung „{pg[0]}“ konnte nicht geöffnet werden:\n{e}')
+                return
+            if exists:
+                ans = QMessageBox.question(
+                    self, 'Tabelle vorhanden',
+                    f'Die Tabelle „{pg[1]}.{table}“ existiert bereits in der Datenbank.\n'
+                    'Soll sie durch das neue Ergebnis ersetzt werden?',
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+                self._pg_overwrite_ok = (pg[0], pg[1], table)
 
         if self._import_running():
             QMessageBox.information(self, 'Import läuft',
@@ -1035,9 +1073,22 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
         gpkg_path  = self.le_gpkg.text().strip()
         layer_name = self.le_layer_name.text().strip()
         split      = self.cb_split_unfound.isChecked()
-        if (self._cancel_requested or abort) and len(self._results) < len(self._rows):
-            # A cancelled run never overwrites a (complete) layer of the same name
-            layer_name = self._free_layer_name(gpkg_path, f'{layer_name}_teil')
+        pg         = self._pg_target()        # None = GeoPackage, else (connection, schema)
+        partial    = (self._cancel_requested or abort) and len(self._results) < len(self._rows)
+        if pg is not None:
+            layer_name = layer_name.lower()
+            if partial:
+                layer_name = f'{layer_name}_teil'
+            if partial or (pg[0], pg[1], layer_name) != self._pg_overwrite_ok:
+                # only the table confirmed at the start may be replaced
+                layer_name = self._pg_free_table_name(pg[0], pg[1], layer_name)
+            csv_ref = self.le_csv.text().strip()     # the CSV goes next to the input file
+        else:
+            if partial:
+                # A cancelled run never overwrites a (complete) layer of the same name
+                layer_name = self._free_layer_name(gpkg_path, f'{layer_name}_teil')
+            csv_ref = gpkg_path
+        if partial:
             ans = QMessageBox.question(
                 self, 'Geocodierung nicht vollständig',
                 f'Die Geocodierung wurde nach {len(self._results)} von {len(self._rows)} Adressen '
@@ -1047,21 +1098,34 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
             if ans != QMessageBox.StandardButton.Yes:
                 self._log('Abgebrochen – kein Ergebnis gespeichert.')
                 return
+
+        def save(results):
+            if pg is not None:
+                self._save_to_postgis(results, pg[0], pg[1], layer_name)
+                where = f'PostgreSQL „{pg[0]}“  →  Tabelle "{pg[1]}.{layer_name}"'
+            else:
+                self._save_to_gpkg(results, gpkg_path, layer_name)
+                where = f'{gpkg_path}  →  Layer "{layer_name}"'
+            if self.cb_load.isChecked():
+                if pg is not None:
+                    self._load_postgis_to_qgis(pg[0], pg[1], layer_name)
+                else:
+                    self._load_to_qgis(gpkg_path, layer_name)
+            return where
+
         try:
             if split:
                 found    = [r for r in self._results if r['geocoded']]
                 notfound = [r for r in self._results if not r['geocoded']]
                 if found:
-                    self._save_to_gpkg(found, gpkg_path, layer_name)
-                    self._log(f'Gespeichert ({len(found)} Treffer): {gpkg_path}  →  Layer "{layer_name}"')
-                    if self.cb_load.isChecked():
-                        self._load_to_qgis(gpkg_path, layer_name)
+                    where = save(found)
+                    self._log(f'Gespeichert ({len(found)} Treffer): {where}')
                 else:
                     self._log('Keine Treffer — es wurde kein Ergebnis-Layer geschrieben.')
                 if notfound:
                     # After the layer: a CSV that is open in Excel must not cost the result
                     try:
-                        csv_path = self._write_unfound_csv(notfound, gpkg_path, layer_name)
+                        csv_path = self._write_unfound_csv(notfound, csv_ref, layer_name)
                         self._log(f'{len(notfound)} nicht gefundene Adresse(n) abgelegt: {csv_path}')
                     except OSError as e:
                         self._log(f'⚠ Die Liste der nicht gefundenen Adressen konnte nicht geschrieben '
@@ -1069,14 +1133,29 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
                 else:
                     self._log('Alle Adressen gefunden — keine CSV nötig.')
             else:
-                self._save_to_gpkg(self._results, gpkg_path, layer_name)
-                self._log(f'Gespeichert: {gpkg_path}  →  Layer "{layer_name}"')
-                if self.cb_load.isChecked():
-                    self._load_to_qgis(gpkg_path, layer_name)
+                self._log(f'Gespeichert: {save(self._results)}')
         except Exception as e:
             self._log(f'Fehler beim Speichern des Ergebnisses: {e}')
-            self._tech_log(f'Speichern {gpkg_path} / {layer_name}: {e}')
-            QMessageBox.critical(self, 'Fehler', f'Das Ergebnis konnte nicht gespeichert werden:\n{e}')
+            self._tech_log(f'Speichern {pg or gpkg_path} / {layer_name}: {e}')
+            rescue = self._rescue_to_gpkg(layer_name) if pg is not None else ''
+            QMessageBox.critical(self, 'Fehler', f'Das Ergebnis konnte nicht gespeichert werden:\n{e}'
+                                 + (f'\n\nDamit die Geocodierung nicht verloren geht, wurde das Ergebnis '
+                                    f'als GeoPackage gesichert:\n{rescue}' if rescue else ''))
+
+    def _rescue_to_gpkg(self, layer_name):
+        """The database refused the result (connection lost, no rights …):
+        keep the geocoding by writing it as a GeoPackage next to the input
+        file. Returns the path, '' if that fails as well."""
+        try:
+            src  = self.le_csv.text().strip()
+            path = os.path.join(os.path.dirname(src) or '.', f'{layer_name}.gpkg')
+            name = self._free_layer_name(path, layer_name)
+            self._save_to_gpkg(self._results, path, name)
+            self._log(f'Ergebnis stattdessen als GeoPackage gesichert: {path}  →  Layer "{name}"')
+            return path
+        except Exception as e:
+            self._tech_log(f'Sicherung als GeoPackage fehlgeschlagen: {e}')
+            return ''
 
     def _write_unfound_csv(self, notfound, gpkg_path, layer_name):
         """Writes the addresses that were not found as a CSV next to the
@@ -1110,7 +1189,8 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
 
     # ──────────────────────────────── GeoPackage ──
 
-    def _save_to_gpkg(self, results, gpkg_path, layer_name):
+    @staticmethod
+    def _result_fields(results):
         fields = QgsFields()
         for col in results[0]['original_row'].keys():
             fields.append(QgsField(col, FT_STRING))
@@ -1131,7 +1211,10 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
             ('lon',                FT_DOUBLE),
         ]:
             fields.append(QgsField(fname, ftype))
+        return fields
 
+    def _save_to_gpkg(self, results, gpkg_path, layer_name):
+        fields  = self._result_fields(results)
         options = QgsVectorFileWriter.SaveVectorOptions()
         options.driverName   = 'GPKG'
         options.fileEncoding = 'UTF-8'
@@ -1243,6 +1326,137 @@ class GISAkademieGeocoderDialog(QDialog, FORM_CLASS):
             self._log(f'Layer "{layer_name}" geladen.')
         else:
             self._log('Warnung: Layer konnte nicht geladen werden.')
+
+    # ─────────────────────────────── PostgreSQL ──
+    # Second output target: a table in a PostgreSQL/PostGIS database. Only the
+    # connections set up in QGIS are offered; QGIS keeps (and, if necessary,
+    # asks for) the credentials — the plugin never sees or stores a password.
+
+    _PG_HINT   = ('Die Tabelle wird im gewählten Schema angelegt (Geometriespalte „geom“, EPSG:4326). '
+                  'Eine vorhandene Tabelle gleichen Namens wird nur nach Rückfrage ersetzt.')
+    _GPKG_HINT = ('Existiert die Datei bereits, wird der Layer hinzugefügt '
+                  '(bestehende Layer bleiben erhalten).')
+    _PG_SYSTEM_SCHEMAS = ('information_schema', 'topology', 'tiger', 'tiger_data')
+
+    def _pg_target(self):
+        """None for the GeoPackage target, else (connection name, schema)."""
+        if self.cb_target.currentIndex() != 1:
+            return None
+        return self.cb_pg_conn.currentText().strip(), self.cb_pg_schema.currentText().strip()
+
+    def _on_target_changed(self):
+        pg = self.cb_target.currentIndex() == 1
+        for w in (self.lbl_gpkg, self.le_gpkg, self.btn_gpkg):
+            w.setVisible(not pg)
+        for w in (self.lbl_pg_conn, self.cb_pg_conn, self.btn_pg_refresh,
+                  self.lbl_pg_schema, self.cb_pg_schema):
+            w.setVisible(pg)
+        self.lbl_layer_name.setText('Tabelle' if pg else 'Layer-Name')
+        self.lbl_output_hint.setText(self._PG_HINT if pg else self._GPKG_HINT)
+        if pg and self.cb_pg_conn.count() == 0:
+            self._fill_pg_connections()
+        self._validate_layer_name(self.le_layer_name.text())
+
+    @staticmethod
+    def _pg_metadata():
+        md = QgsProviderRegistry.instance().providerMetadata('postgres')
+        if md is None:
+            raise Exception('Der PostgreSQL-Datenanbieter von QGIS ist nicht verfügbar.')
+        return md
+
+    def _pg_connection(self, name):
+        conn = self._pg_metadata().findConnection(name, False)
+        if conn is None:
+            raise Exception(f'Die Verbindung „{name}“ ist in QGIS nicht (mehr) eingerichtet.')
+        return conn
+
+    def _fill_pg_connections(self):
+        """Names of the PostgreSQL connections set up in QGIS."""
+        before = self.cb_pg_conn.currentText()
+        names  = []
+        with contextlib.suppress(Exception):
+            names = sorted(self._pg_metadata().connections(False).keys(), key=str.lower)
+        self.cb_pg_conn.blockSignals(True)
+        self.cb_pg_conn.clear()
+        self.cb_pg_conn.addItems(names)
+        if before in names:
+            self.cb_pg_conn.setCurrentIndex(names.index(before))
+        self.cb_pg_conn.blockSignals(False)
+        if names:
+            self._fill_pg_schemas()
+        else:
+            self.cb_pg_schema.clear()
+            self.lbl_output_hint.setText(
+                '⚠ In QGIS ist keine PostgreSQL-Verbindung eingerichtet. Bitte im QGIS-Browser unter '
+                '„PostgreSQL“ eine neue Verbindung anlegen und dann „Aktualisieren“ wählen.')
+
+    def _fill_pg_schemas(self):
+        """Schemas of the chosen connection (this opens the connection)."""
+        name, before = self.cb_pg_conn.currentText().strip(), self.cb_pg_schema.currentText()
+        self.cb_pg_schema.clear()
+        if not name:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            schemas = sorted(s for s in self._pg_connection(name).schemas()
+                             if not s.startswith('pg_') and s not in self._PG_SYSTEM_SCHEMAS)
+        except Exception as e:
+            self._tech_log(f'PostgreSQL {name}: {e}')
+            self.lbl_output_hint.setText(f'⚠ Die Verbindung „{name}“ konnte nicht geöffnet werden: '
+                                         f'{str(e).strip()[:200]}')
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.cb_pg_schema.addItems(schemas)
+        for pick in (before, 'public'):
+            if pick in schemas:
+                self.cb_pg_schema.setCurrentIndex(schemas.index(pick))
+                break
+        if self._pg_target() is not None:
+            self.lbl_output_hint.setText(self._PG_HINT)
+
+    def _pg_table_exists(self, conn_name, schema, table):
+        return bool(self._pg_connection(conn_name).tableExists(schema, table))
+
+    def _pg_free_table_name(self, conn_name, schema, name):
+        """name, or name_2, name_3 … if the schema already has such a table."""
+        cand, k = name, 2
+        with contextlib.suppress(Exception):
+            conn = self._pg_connection(conn_name)
+            while conn.tableExists(schema, cand):
+                cand = f'{name}_{k}'
+                k += 1
+        return cand
+
+    def _pg_uri(self, conn_name, schema, table, key=''):
+        uri = QgsDataSourceUri(self._pg_connection(conn_name).uri())
+        uri.setDataSource(schema, table, 'geom', '', key)
+        return uri
+
+    def _save_to_postgis(self, results, conn_name, schema, table):
+        fields = self._result_fields(results)
+        layer  = self._build_memory_layer(fields, results)
+        # Primary key: a serial column the exporter creates — under a name the
+        # input table does not use.
+        used = {f.name().lower() for f in fields}
+        key  = next(k for k in ['fid'] + [f'fid_{i}' for i in range(2, 99)] if k not in used)
+        uri  = self._pg_uri(conn_name, schema, table, key)
+        # uri(False): an authentication configuration stays a reference, the
+        # provider resolves it itself
+        res = QgsVectorLayerExporter.exportLayer(
+            layer, uri.uri(False), 'postgres', layer.crs(), False,
+            {'overwrite': True, 'lowercaseFieldNames': False})
+        err, msg = (res[0], res[1]) if isinstance(res, (tuple, list)) else (res, '')
+        if int(getattr(err, 'value', err)) != 0:
+            raise Exception(f'Schreibfehler in der Datenbank: {msg or err}')
+
+    def _load_postgis_to_qgis(self, conn_name, schema, table):
+        layer = QgsVectorLayer(self._pg_uri(conn_name, schema, table).uri(False), table, 'postgres')
+        if layer.isValid():
+            QgsProject.instance().addMapLayer(layer)
+            self._log(f'Tabelle "{schema}.{table}" als Layer geladen.')
+        else:
+            self._log('Warnung: Die Tabelle konnte nicht als Layer geladen werden.')
 
     # ─────────────────────────── Automatic source download ──
 

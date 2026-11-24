@@ -222,14 +222,15 @@ class _Resp:
         return False
 
 
-def test_nominatim_429_backoff_and_countrycodes(monkeypatch):
+@pytest.mark.parametrize('code', [429, 629])
+def test_nominatim_429_backoff_and_countrycodes(monkeypatch, code):
     import urllib.error
     calls, sleeps = [], []
 
     def fake_urlopen(req, timeout=10):
         calls.append(req.full_url)
         if len(calls) < 3:
-            raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', {}, None)
+            raise urllib.error.HTTPError(req.full_url, code, 'Too Many Requests', {}, None)
         return _Resp([{'lat': '52.5', 'lon': '13.4', 'addresstype': 'road', 'type': 'residential',
                        'category': 'highway', 'importance': 0.9, 'name': 'Zeil'}])
     monkeypatch.setattr(gw.urllib.request, 'urlopen', fake_urlopen)
@@ -242,13 +243,42 @@ def test_nominatim_429_backoff_and_countrycodes(monkeypatch):
     assert w.delay > 1.1                       # following rows are slowed down
 
 
-def test_nominatim_429_gives_up_after_retries(monkeypatch):
+@pytest.mark.parametrize('code', [429, 629])
+def test_nominatim_429_gives_up_after_retries(monkeypatch, code):
     import urllib.error
 
     def fake_urlopen(req, timeout=10):
-        raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', {}, None)
+        raise urllib.error.HTTPError(req.full_url, code, 'Too Many Requests', {}, None)
     monkeypatch.setattr(gw.urllib.request, 'urlopen', fake_urlopen)
     monkeypatch.setattr(gw.time, 'sleep', lambda s: None)
     w = gw.GeocoderWorker([], {})
     res = w._geocode_nominatim('x')
     assert not res['geocoded'] and 'zu viele Anfragen' in res['accuracy_label']
+
+
+def test_nominatim_lasting_block_is_not_retried_per_row(monkeypatch):
+    """A row that stays throttled through all retries switches the following
+    rows to a single attempt; the first success restores the retries."""
+    import urllib.error
+    calls, blocked = [], [True]
+
+    def fake_urlopen(req, timeout=10):
+        calls.append(req.full_url)
+        if blocked[0]:
+            raise urllib.error.HTTPError(req.full_url, 629, '', {}, None)
+        return _Resp([{'lat': '52.5', 'lon': '13.4', 'addresstype': 'road', 'type': 'residential',
+                       'category': 'highway', 'importance': 0.9, 'name': 'Zeil'}])
+    monkeypatch.setattr(gw.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setattr(gw.time, 'sleep', lambda s: None)
+    w = gw.GeocoderWorker([], {})
+    w._geocode_nominatim('a')
+    assert len(calls) == len(gw.NOMINATIM_RETRY_DELAYS) + 1
+    res = w._geocode_nominatim('b')
+    assert len(calls) == len(gw.NOMINATIM_RETRY_DELAYS) + 2          # one attempt only
+    assert 'zu viele Anfragen' in res['accuracy_label']
+    blocked[0] = False
+    assert w._geocode_nominatim('c')['geocoded']
+    blocked[0] = True
+    n = len(calls)
+    w._geocode_nominatim('d')
+    assert len(calls) == n + len(gw.NOMINATIM_RETRY_DELAYS) + 1      # retries are back

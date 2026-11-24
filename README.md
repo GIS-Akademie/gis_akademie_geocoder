@@ -52,6 +52,7 @@ auch ohne Abo vollständig.
 ## Änderungsprotokoll
 
 <!-- AENDERUNGEN -->
+- **1.0.5** – Nominatim: Den Fehler 629, mit dem der Dienst bei zu vielen Anfragen von einem Anschluss sperrt (z. B. mehrere Rechner in einer Schulung), behandelt das Plugin jetzt wie 429: Es wartet und versucht es erneut, statt alle folgenden Adressen mit „Fehler 629“ abzubrechen. Hält die Sperre an, bekommen die folgenden Adressen nur noch je einen Versuch, damit der Lauf nicht pro Zeile eine Minute wartet.
 - **1.0.4** – Drag & Drop: Eingabedatei, Ausgabe-GeoPackage und Datenbankdatei lassen sich aus dem Datei-Explorer oder dem QGIS-Browser in den jeweiligen Rahmen ziehen, statt sie über „Durchsuchen …“ zu wählen. Dateien mit unpassender Endung werden nicht angenommen.
 - **1.0.3** – Bremen: Der Import übernahm bei Adressen ohne Hausnummernzusatz den Text „NULL“ als Zusatz; die Hausnummer wurde dadurch als „72NULL“ angezeigt und bei der Suche schlechter bewertet. Der Import verwirft den Text jetzt, und die Suche behandelt ihn in bereits aufgebauten Datenbanken wie leer – ein erneuter Import ist nicht nötig.
 - **1.0.2** – Hinweise der Sicherheitsprüfung des Plugin-Verzeichnisses (Bandit, flake8) behoben: Fehlerbehandlung ohne leere except-Blöcke, SQL-Abfragen als feste Texte, nur http/https-Abrufe. Keine Änderung der Funktionen.

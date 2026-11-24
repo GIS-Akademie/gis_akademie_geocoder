@@ -119,6 +119,10 @@ def calc_accuracy_nominatim(addresstype, type_, category, importance=None):
 # Waiting times (seconds) after HTTP 429 'Too Many Requests' from Nominatim
 # before the request is repeated; a Retry-After header takes precedence.
 NOMINATIM_RETRY_DELAYS = (5, 15, 45)
+# Status codes that mean "slow down": 429, and 629 — the non-standard code the
+# CDN in front of nominatim.openstreetmap.org answers with when it throttles
+# a client (seen November 2026: one row succeeded, all following got 629).
+NOMINATIM_THROTTLE_CODES = (429, 629)
 NOMINATIM_MAX_DELAY    = 10.0     # upper bound for the raised request interval
 
 LOCKED_MESSAGE = ('Die lokale Datenbank ist gesperrt – vermutlich läuft gerade ein '
@@ -580,19 +584,27 @@ class GeocoderWorker(QObject):
         """Query Nominatim (Germany only). On HTTP 429 'Too Many Requests'
         wait (Retry-After or increasing delays) and retry a few times; the
         request interval for the following rows is raised as well, so the
-        remaining rows do not all fail."""
-        for attempt in range(len(NOMINATIM_RETRY_DELAYS) + 1):
+        remaining rows do not all fail. The same goes for 629 (see
+        NOMINATIM_THROTTLE_CODES). If a row stays throttled through all
+        retries, the following rows get a single attempt each until one
+        succeeds again — otherwise a lasting block would cost about a minute
+        of waiting per row."""
+        retries = 0 if getattr(self, '_nominatim_blocked', False) else len(NOMINATIM_RETRY_DELAYS)
+        for attempt in range(retries + 1):
             try:
-                return self._nominatim_request(address)
+                res = self._nominatim_request(address)
+                self._nominatim_blocked = False
+                return res
             except _sd.SourceError as e:
-                if (e.code == 429 and attempt < len(NOMINATIM_RETRY_DELAYS)
-                        and not self._cancelled):
-                    wait = self._retry_after(e, NOMINATIM_RETRY_DELAYS[attempt])
-                    self.delay = min(max(self.delay * 2, 2.0), NOMINATIM_MAX_DELAY)
-                    self._emit_detail(f'Nominatim: zu viele Anfragen (429) – '
-                                      f'neuer Versuch in {wait:.0f} s')
-                    self._sleep(wait)
-                    continue
+                if e.code in NOMINATIM_THROTTLE_CODES and not self._cancelled:
+                    if attempt < retries:
+                        wait = self._retry_after(e, NOMINATIM_RETRY_DELAYS[attempt])
+                        self.delay = min(max(self.delay * 2, 2.0), NOMINATIM_MAX_DELAY)
+                        self._emit_detail(f'Nominatim: zu viele Anfragen ({e.code}) – '
+                                          f'neuer Versuch in {wait:.0f} s')
+                        self._sleep(wait)
+                        continue
+                    self._nominatim_blocked = True
                 return self._nominatim_error(e)
             except Exception as e:
                 return self._nominatim_error(e)
@@ -603,7 +615,7 @@ class GeocoderWorker(QObject):
         # the result so the user can tell them apart.
         res = self._empty_result()
         code = getattr(e, 'code', None)
-        if code == 429:
+        if code in NOMINATIM_THROTTLE_CODES:
             res['accuracy_label'] = 'Nominatim: zu viele Anfragen – später erneut versuchen'
         elif code:
             res['accuracy_label'] = f'Nominatim antwortet mit Fehler {code}'

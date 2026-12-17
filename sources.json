@@ -194,7 +194,7 @@
       "typ": "direct",
       "url": "https://opengeodata.thueringen.de/hausko_umr/HK-TH.zip",
       "format": "hkde",
-      "entpacken": "\\.(txt|csv)$",
+      "entpacken": "adressen-th\\.txt$",
       "quelle_name": "TLBG – Hauskoordinaten Thüringen (opengeodata.thueringen.de)",
       "lizenz": "CC BY 4.0 (© GDI-Th)",
       "liefert_plz": false,

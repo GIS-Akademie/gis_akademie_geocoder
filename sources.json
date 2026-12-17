@@ -23,7 +23,7 @@
     "ausweich: optionale Ausweichquelle (Internetquelle), wenn die Hauptquelle scheitert; mit \"nur_ohne_bestand\": true nur, solange das Land noch keine Adressen hat."
   ],
   "version": 1,
-  "stand": "2026-10-26",
+  "stand": "2026-12-17",
   "katalog_url": "https://raw.githubusercontent.com/GIS-Akademie/gis_akademie_geocoder/main/sources.json",
   "user_agent": "QGIS-GISAkademieGeocoder/{version} (+https://gis-akademie.de; wieschmann@gis-akademie.de)",
   "sources": {
@@ -192,14 +192,14 @@
     },
     "Thüringen": {
       "typ": "direct",
-      "url": "https://geoportal.geoportal-th.de/hausko_umr/HK-TH.zip",
+      "url": "https://opengeodata.thueringen.de/hausko_umr/HK-TH.zip",
       "format": "hkde",
       "entpacken": "\\.(txt|csv)$",
-      "quelle_name": "TLBG – Hauskoordinaten Thüringen (geoportal-th.de)",
+      "quelle_name": "TLBG – Hauskoordinaten Thüringen (opengeodata.thueringen.de)",
       "lizenz": "CC BY 4.0 (© GDI-Th)",
       "liefert_plz": false,
       "hinweis": "Rund 620.000 Adressen, ohne Postleitzahlen – sie werden automatisch ergänzt. Ist die Datei des Landes nicht erreichbar, dient der ältere INSPIRE-Download als Ersatz – aber nur, solange noch keine Thüringer Adressen in der Datenbank sind.",
-      "technik": "HK-TH.zip (GeoMIS „Hauskoordinaten“); im Oktober 2026 zeitweise Wartungsseite statt Zip. Ausweichquelle: INSPIRE-Download ad_25832.zip (Stand 2025 Q1, ~66.000 Adressen ohne Koordinate).",
+      "technik": "HK-TH.zip (GeoMIS „Hauskoordinaten“); seit Dezember 2026 auf opengeodata.thueringen.de (vorher geoportal.geoportal-th.de, dort nur noch eine Wartungsseite; Einstieg: geoportal.thueringen.de/gdi-th/download-offene-geodaten). Ausweichquelle: INSPIRE-Download ad_25832.zip (Stand 2025 Q1, ~66.000 Adressen ohne Koordinate).",
       "ausweich": {
         "typ": "direct",
         "url": "https://www.geoproxy.geoportal-th.de/download-service/inspire/annex1/ad/ad_25832.zip",
